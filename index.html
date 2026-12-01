@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Minecraft 1.20.1 — CheerpJ 5.0 WebGL2 bootstrap</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #08080c;
+      }
+
+      #canvas {
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        outline: none;
+        touch-action: none;
+      }
+
+      #hud {
+        position: fixed;
+        left: 16px;
+        top: 16px;
+        z-index: 10;
+        width: min(640px, calc(100vw - 32px));
+        padding: 14px 16px;
+        border: 1px solid #2c2c3a;
+        border-radius: 10px;
+        background: rgba(8, 8, 12, 0.86);
+        backdrop-filter: blur(8px);
+        box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
+      }
+
+      #status {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: #c9c9d6;
+      }
+
+      #status[data-state="ok"] {
+        color: #8ef0a2;
+      }
+
+      #status[data-state="error"] {
+        color: #ff8f8f;
+      }
+
+      #log {
+        margin: 10px 0 0;
+        padding: 8px 0 0;
+        max-height: 38vh;
+        overflow: auto;
+        border-top: 1px solid #232330;
+        font-size: 11px;
+        line-height: 1.4;
+        color: #8f8fa6;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      #log:empty {
+        display: none;
+      }
+
+      #log .warn {
+        color: #e6cc7a;
+      }
+
+      #log .error {
+        color: #ff8f8f;
+      }
+
+      .hint {
+        margin: 10px 0 0;
+        font-size: 11px;
+        line-height: 1.45;
+        color: #6b6b80;
+      }
+
+      a {
+        color: #8fb8ff;
+      }
+
+      code {
+        color: #b9b9cc;
+      }
+    </style>
+
+    <script src="https://cjrtnc.leaningtech.com/5.0/loader.js"></script>
+  </head>
+
+  <body>
+    <canvas id="canvas" tabindex="0"></canvas>
+
+    <div id="hud">
+      <p id="status" data-state="loading">Preparing Minecraft 1.20.1…</p>
+      <pre id="log"></pre>
+      <p class="hint" id="hint">
+        Expected layout: <code>/app/minecraft/client.jar</code>,
+        <code>/app/minecraft/libraries/</code>,
+        <code>/app/minecraft/assets/</code>,
+        <code>/app/minecraft/classpath.json</code> (or
+        <code>classpath.txt</code>). A working WebGL2 proof of concept is at
+        <a href="/demo.html">demo.html</a>; read
+        <a href="/README.md">README.md</a> for why stock LWJGL stops here.
+        Add <code>?wasmGC=1</code> to try CheerpJ's WasmGC engine (it currently
+        aborts in Chromium; see README).
+      </p>
+    </div>
+
+    <script type="module">
+      const canvas = document.getElementById("canvas");
+      const statusEl = document.getElementById("status");
+      const logEl = document.getElementById("log");
+
+      const MAX_LOG_LINES = 300;
+
+      function setStatus(message, state = "loading") {
+        statusEl.textContent = message;
+        statusEl.dataset.state = state;
+      }
+
+      function formatArg(value) {
+        if (typeof value === "string") return value;
+        if (value instanceof Error) return value.stack || value.message;
+        try {
+          return JSON.stringify(value);
+        } catch {
+          return String(value);
+        }
+      }
+
+      function logLine(level, text) {
+        const line = document.createElement("div");
+        if (level === "warn" || level === "error") line.className = level;
+        line.textContent =
+          (level === "error" ? "! " : level === "warn" ? "? " : "  ") + text;
+        logEl.appendChild(line);
+
+        while (logEl.childElementCount > MAX_LOG_LINES) {
+          logEl.firstElementChild.remove();
+        }
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      // CheerpJ and Minecraft log to the browser console. Mirror that into the
+      // page; the bootstrap is much easier to diagnose without devtools.
+      for (const level of ["log", "info", "warn", "error"]) {
+        const original = console[level].bind(console);
+        console[level] = (...args) => {
+          logLine(level, args.map(formatArg).join(" "));
+          original(...args);
+        };
+      }
+
+      function fail(error, summary) {
+        const text = error instanceof Error ? error.message : String(error);
+        const message = summary ? `${summary}: ${text}` : `Failed: ${text}`;
+        setStatus(message, "error");
+        logLine("error", error instanceof Error ? error.stack || text : text);
+        console.error(error);
+      }
+
+      window.addEventListener("error", (event) => {
+        if (event.error) fail(event.error);
+      });
+      window.addEventListener("unhandledrejection", (event) => {
+        fail(event.reason);
+      });
+
+      // The bootstrap asks for a WebGL2 context up front so the failure mode is
+      // obvious before CheerpJ downloads anything. natives/lwjgl_glfw.js adopts
+      // this same context when GLFW initialises.
+      const probe = canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: 24,
+        stencil: 8,
+        preserveDrawingBuffer: true,
+        powerPreference: "high-performance",
+      });
+
+      if (!probe) {
+        setStatus(
+          "WebGL2 is unavailable in this browser. Enable hardware acceleration and reload.",
+          "error"
+        );
+        throw new Error("WebGL2 context creation failed");
+      }
+
+      globalThis.__mcgl = probe;
+
+      function normalizeClasspathEntry(entry) {
+        const trimmed = String(entry).trim();
+        if (!trimmed) return "";
+        if (trimmed.startsWith("/")) return trimmed;
+        return `/app/minecraft/${trimmed}`;
+      }
+
+      async function fetchText(url) {
+        try {
+          const response = await fetch(url.replace(/^\/app\//, "./"), { cache: "no-store" });
+          if (!response.ok) return null;
+          return await response.text();
+        } catch {
+          return null;
+        }
+      }
+
+      /**
+       * Classpath sources, in order:
+       *   1. /app/minecraft/classpath.json : ["/app/...jar", ...]
+       *   2. /app/minecraft/classpath.txt  : one jar per line, # comments
+       *   3. /app/minecraft/client.jar     : last-resort single entry
+       */
+      async function loadClasspath() {
+        const json = await fetchText("/app/minecraft/classpath.json");
+        if (json) {
+          try {
+            const parsed = JSON.parse(json);
+            const entries = Array.isArray(parsed)
+              ? parsed
+              : Array.isArray(parsed.classpath)
+                ? parsed.classpath
+                : null;
+            if (entries && entries.length > 0) {
+              logLine("info", `classpath.json: ${entries.length} entries`);
+              return entries.map(normalizeClasspathEntry).filter(Boolean).join(":");
+            }
+          } catch (error) {
+            logLine("warn", `classpath.json is not valid JSON: ${error.message}`);
+          }
+        }
+
+        const text = await fetchText("/app/minecraft/classpath.txt");
+        if (text) {
+          const entries = text
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line && !line.startsWith("#"));
+          if (entries.length > 0) {
+            logLine("info", `classpath.txt: ${entries.length} entries`);
+            return entries.map(normalizeClasspathEntry).filter(Boolean).join(":");
+          }
+        }
+
+        logLine(
+          "warn",
+          "No classpath.json/classpath.txt found; falling back to client.jar only. " +
+            "Expect NoClassDefFoundError for LWJGL, Gson, Log4j, etc."
+        );
+        return "/app/minecraft/client.jar";
+      }
+
+      const MINECRAFT_ARGS = [
+        "--username",
+        "Player",
+        "--version",
+        "1.20.1",
+        "--versionType",
+        "release",
+        "--gameDir",
+        "/files/minecraft",
+        "--assetsDir",
+        "/app/minecraft/assets",
+        "--assetIndex",
+        "5",
+        "--accessToken",
+        "0",
+        "--userProperties",
+        "{}",
+        "--width",
+        String(Math.max(854, Math.round(window.innerWidth))),
+        "--height",
+        String(Math.max(480, Math.round(window.innerHeight))),
+      ];
+
+      try {
+        // CheerpJ 5.0's WasmGC backend currently aborts with "illegal cast" on
+        // current Chromium, so the default is the classic backend. Add
+        // ?wasmGC=1 to try the requested WasmGC engine.
+        const useWasmGC = new URLSearchParams(location.search).get("wasmGC") === "1";
+
+        setStatus(
+          `Initialising CheerpJ 5.0 (Java 17, WasmGC ${useWasmGC ? "on" : "off"})…`
+        );
+
+        // -Xmx2048M cannot be expressed here: CheerpJ's Java heap is managed by
+        // the browser/WasmGC runtime, not reserved up front. See README §1.
+        const [glfwMod, glMod] = await Promise.all([
+          import("./natives/lwjgl_glfw.js"),
+          import("./natives/lwjgl_opengl.js"),
+        ]);
+        await cheerpjInit({
+          version: 17,
+          wasmGC: useWasmGC,
+          status: "none",
+          natives: { ...glfwMod.default, ...glMod.default },
+          javaProperties: [
+            "java.library.path=/app/natives:/app/minecraft/natives",
+          ],
+        });
+
+        const classpath = await loadClasspath();
+        logLine("info", `classpath: ${classpath}`);
+        logLine("info", `args: ${MINECRAFT_ARGS.join(" ")}`);
+
+        setStatus("Launching net.minecraft.client.main.Main…");
+        await cheerpjRunMain(
+          "net.minecraft.client.main.Main",
+          classpath,
+          ...MINECRAFT_ARGS
+        );
+
+        setStatus(
+          "Minecraft returned. If the window never appeared, see README.md §2: " +
+            "stock LWJGL 3.3.1 cannot resolve its native function tables on CheerpJ.",
+          "error"
+        );
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (/ClassNotFound|NoClassDefFound/i.test(text)) {
+          fail(
+            error,
+            "Minecraft classes or libraries are missing from /app/minecraft " +
+              "(client.jar, libraries/, classpath.json)"
+          );
+        } else if (/lwjgl|glfw|Library|UnsatisfiedLink/i.test(text)) {
+          fail(
+            error,
+            "Stopped in LWJGL native initialisation. Stock LWJGL resolves C " +
+              "function pointers with apiGetFunctionAddress; CheerpJ loads JS " +
+              "native libraries instead. See README.md §2 and §5"
+          );
+        } else {
+          fail(error);
+        }
+      }
+    </script>
+  </body>
+</html>

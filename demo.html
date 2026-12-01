@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CheerpJ 5.0 + WebGL2 demo</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #08080c;
+      }
+
+      #canvas {
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        outline: none;
+        touch-action: none;
+      }
+
+      #hud {
+        position: fixed;
+        left: 16px;
+        top: 16px;
+        z-index: 10;
+        max-width: min(560px, calc(100vw - 32px));
+        padding: 12px 14px;
+        border: 1px solid #2c2c3a;
+        border-radius: 10px;
+        background: rgba(8, 8, 12, 0.82);
+        backdrop-filter: blur(8px);
+        box-shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
+      }
+
+      #status {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.45;
+        color: #c9c9d6;
+      }
+
+      #status[data-state="ok"] {
+        color: #8ef0a2;
+      }
+
+      #status[data-state="error"] {
+        color: #ff8f8f;
+      }
+
+      #log {
+        margin: 10px 0 0;
+        padding: 8px 0 0;
+        max-height: 34vh;
+        overflow: auto;
+        border-top: 1px solid #232330;
+        font-size: 11px;
+        line-height: 1.4;
+        color: #8f8fa6;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      #log:empty {
+        display: none;
+      }
+
+      #log .warn {
+        color: #e6cc7a;
+      }
+
+      #log .error {
+        color: #ff8f8f;
+      }
+
+      .hint {
+        margin: 10px 0 0;
+        font-size: 11px;
+        color: #6b6b80;
+      }
+
+      a {
+        color: #8fb8ff;
+      }
+    </style>
+
+    <script src="https://cjrtnc.leaningtech.com/5.0/loader.js"></script>
+  </head>
+
+  <body>
+    <canvas id="canvas"></canvas>
+
+    <div id="hud">
+      <p id="status" data-state="loading">Starting CheerpJ 5.0…</p>
+      <pre id="log"></pre>
+      <p class="hint">
+        Source: <code>demo/webgl/</code> · natives:
+        <code>natives/lwjgl_glfw.js</code>,
+        <code>natives/lwjgl_opengl.js</code>
+      </p>
+    </div>
+
+    <script type="module">
+      const statusEl = document.getElementById("status");
+      const logEl = document.getElementById("log");
+
+      const MAX_LOG_LINES = 200;
+
+      function setStatus(message, state = "loading") {
+        statusEl.textContent = message;
+        statusEl.dataset.state = state;
+      }
+
+      function formatArg(value) {
+        if (typeof value === "string") return value;
+        if (value instanceof Error) return value.stack || value.message;
+        try {
+          return JSON.stringify(value);
+        } catch {
+          return String(value);
+        }
+      }
+
+      function logLine(level, text) {
+        const line = document.createElement("div");
+        if (level === "warn" || level === "error") line.className = level;
+        line.textContent =
+          (level === "error" ? "! " : level === "warn" ? "? " : "  ") + text;
+        logEl.appendChild(line);
+
+        while (logEl.childElementCount > MAX_LOG_LINES) {
+          logEl.firstElementChild.remove();
+        }
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      // CheerpJ writes System.out/System.err to the browser console. Mirror it
+      // into the page so the demo is self-explanatory without devtools.
+      for (const level of ["log", "info", "warn", "error"]) {
+        const original = console[level].bind(console);
+        console[level] = (...args) => {
+          logLine(level, args.map(formatArg).join(" "));
+          original(...args);
+        };
+      }
+
+      function fail(error) {
+        const text = error instanceof Error ? error.message : String(error);
+        setStatus(`Failed: ${text}`, "error");
+        logLine("error", error instanceof Error ? error.stack || text : text);
+        console.error(error);
+      }
+
+      window.addEventListener("error", (event) => {
+        if (event.error) fail(event.error);
+      });
+      window.addEventListener("unhandledrejection", (event) => {
+        fail(event.reason);
+      });
+
+      try {
+        const params = new URLSearchParams(location.search);
+        // CheerpJ 5.0's WasmGC build currently aborts with "illegal cast" in
+        // current Chromium during cheepjRunMain, so the demo defaults to the
+        // classic backend. Add ?wasmGC=1 to try the WasmGC backend.
+        const useWasmGC = params.get("wasmGC") === "1";
+
+        setStatus(
+          `Initialising CheerpJ 5.0 (Java 17, WasmGC ${useWasmGC ? "on" : "off"})…`
+        );
+
+        // Register the WebGL2 bridge directly with cheerpjInit. This is the
+        // documented "natives" mechanism and needs no virtual-file lookup.
+        const [glfwModule, glModule] = await Promise.all([
+          import("./natives/lwjgl_glfw.js"),
+          import("./natives/lwjgl_opengl.js"),
+        ]);
+
+        await cheerpjInit({
+          version: 17,
+          wasmGC: useWasmGC,
+          status: "none",
+          natives: {
+            ...glfwModule.default,
+            ...glModule.default,
+          },
+        });
+
+        setStatus("Running webgl.Demo…");
+        await cheerpjRunMain("webgl.Demo", "/app/build/classes");
+
+        setStatus(
+          "Demo finished. The final frame is on the canvas; press F5 to run it again.",
+          "ok"
+        );
+      } catch (error) {
+        fail(error);
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "mc-cheerpj-webgl",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CheerpJ 5.0 WebGL2 native-library shim and Minecraft 1.20.1 feasibility scaffold",
+  "scripts": {
+    "build": "./build.sh",
+    "serve": "node server.mjs",
+    "test": "node --test test/"
+  }
+}
