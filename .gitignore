@@ -1,0 +1,6 @@
+node_modules/
+minecraft/client.jar
+minecraft/1.20.1.json
+minecraft/libraries/
+minecraft/assets/
+.DS_Store
